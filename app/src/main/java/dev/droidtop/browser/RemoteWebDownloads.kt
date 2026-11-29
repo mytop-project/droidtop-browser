@@ -51,7 +51,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         return runCatching { emit(token, id, metadata.toString()); true }.getOrElse {
             offers.remove(id, offer)
             main.removeCallbacksAndMessages(offer)
-            response.close()
+            runCatching { response.close() }
             false
         }
     }
@@ -59,10 +59,9 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
     fun acknowledge(token: String, id: String, accepted: Boolean) {
         val offer = offers[id]?.takeIf { it.token == token } ?: return
         if (!offer.accepted.compareAndSet(null, accepted)) return
-        if (!accepted) {
-            offers.remove(id, offer)
+        if (!accepted && offers.remove(id, offer)) {
             main.removeCallbacksAndMessages(offer)
-            offer.response.close()
+            runCatching { offer.response.close() }
             drained(token)
         }
         main.post { offer.result(id, accepted) }
@@ -107,10 +106,11 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
                 runCatching { pipe[1].closeWithError("Browser download failed") }
             } finally {
                 runCatching { output.close() }
-                offer.response.close()
-                offers.remove(id, offer)
-                main.removeCallbacksAndMessages(offer)
-                drained(token)
+                if (offers.remove(id, offer)) {
+                    main.removeCallbacksAndMessages(offer)
+                    runCatching { offer.response.close() }
+                    drained(token)
+                }
             }
         } } catch (rejected: java.util.concurrent.RejectedExecutionException) {
             pipe[0].close()
@@ -121,7 +121,8 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
     }
 
     private fun watch(token: String, id: String, offer: Offer) {
-        schedule(id, offer, 60_000) {
+        val remaining = (60_000 - (SystemClock.uptimeMillis() - offer.progressed)).coerceAtLeast(0)
+        schedule(id, offer, remaining) {
             if (SystemClock.uptimeMillis() - offer.progressed >= 60_000) cancel(token, id, "Download stalled")
             else watch(token, id, offer)
         }
@@ -137,7 +138,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         if (!offers.remove(id, offer)) return
         main.removeCallbacksAndMessages(offer)
         runCatching { offer.writer?.closeWithError(reason) }
-        offer.response.close()
+        runCatching { offer.response.close() }
         drained(token)
         if (offer.accepted.compareAndSet(null, false)) main.post { offer.result(id, false) }
     }
