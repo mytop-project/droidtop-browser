@@ -2,7 +2,7 @@
   "upstream": {
     "repo": "fork-maintainers/iceraven-browser",
     "ref": "iceraven",
-    "commit": "978da479d4f95bafd4813bc0c68241fe93a1f25c"
+    "commit": "0746bb5cfe6bb1bea9ed1a5a3a6e2639a4418322"
   },
   "version": "160.0.1",
   "sharedPatches": false
