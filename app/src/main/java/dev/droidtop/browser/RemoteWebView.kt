@@ -107,13 +107,20 @@ internal class RemoteWebView(
         var result: SurfaceControlViewHost.SurfacePackage? = null
         val gate = Any()
         var expired = false
-        main.post {
+        val posted = main.post {
             synchronized(gate) {
                 if (!expired) result = pages[token]?.container?.surfacePackage
             }
             ready.countDown()
         }
-        if (!ready.await(2, TimeUnit.SECONDS)) synchronized(gate) {
+        if (!posted) return null
+        val delivered = try {
+            ready.await(2, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!delivered) synchronized(gate) {
             expired = true
             result?.release()
             result = null
