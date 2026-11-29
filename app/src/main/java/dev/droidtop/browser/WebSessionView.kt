@@ -375,6 +375,11 @@ internal class WebSessionView(
         if (canGoBack) session?.goBack() else finishWith(completed = !endsWithDone)
     }
 
+    /** Embedded hosts close explicitly. A stale history event must not turn Back into Close. */
+    fun backInPage() {
+        if (!answered && canGoBack) session?.goBack()
+    }
+
     fun cancel() {
         // The host destroys its page as soon as finish is accepted, before a DownloadJob may pull the body.
         // Detaching an answered page must preserve its accepted body leases; explicit transfer cancellation is separate.
@@ -434,6 +439,9 @@ internal class WebSessionView(
 
     private fun releaseViewAndSession() {
         acceptingDownloads = false
+        canGoBack = false
+        currentUrl = null
+        currentTitle = null
         val kept = session
         session = null
         kept?.unregister(observer)

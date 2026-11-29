@@ -145,7 +145,7 @@ internal class RemoteWebView(
 
     override fun back(token: String?) {
         if (!caller() || token == null) return
-        main.post { pages[token]?.controller?.back() }
+        main.post { pages[token]?.controller?.backInPage() }
     }
 
     override fun close(token: String?) {
