@@ -14,6 +14,11 @@ instead of the system WebView. Everything goes through the plugin API, like any 
 
 This repository is a fork, so it follows the upstream-app plugin model:
 
+Changes land on `develop` first. It does not build Android packages.
+Promote to `unstable`, `testing`, or `stable` to build on each push. Testing
+and Unstable produce GitHub prereleases. Stable feeds the Browser install
+and update entry in Droidtop, which uses GitHub's latest stable release.
+
 - **`plugin-core`** (the default branch) holds only droidtop's recipe: `droidtop/apply.sh` (package, name),
   the workflows, this README, and the line pin in `plugin-line/lines/stable/line.json`. Every change lands here.
 - **`upstream-sync`** is Iceraven's `iceraven` branch, untouched. It only ever fast-forwards

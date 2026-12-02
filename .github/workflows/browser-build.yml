@@ -6,7 +6,7 @@ name: Browser build
 # (APK_KEYSTORE_*), the identity droidtop trusts the browser by.
 on:
   push:
-    branches: [plugin-core, 'plugin/**', 'ci/**']
+    branches: [stable, testing, unstable, 'plugin/**', 'ci/**']
   workflow_dispatch: {}
 
 permissions:
@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref_name != 'develop'
     name: Android build
     runs-on: ubuntu-latest
     timeout-minutes: 240
@@ -170,12 +171,22 @@ jobs:
           path: out/*.apk
           if-no-files-found: error
 
-      # Every green build of plugin-core is a release, the one droidtop's "droidtop Browser" row installs and updates
-      # from (the newest release's droidtop-browser-<abi>.apk, checked against the certificate droidtop pins).
+      # Droidtop installs from GitHub's latest non-prerelease. Only stable
+      # updates that endpoint. Testing and Unstable publish prereleases.
       - name: Release
-        if: github.ref == 'refs/heads/plugin-core'
+        if: github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/unstable'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ steps.pin.outputs.version }}-dt.${{ github.run_number }}
+          FENIX_VERSION: ${{ steps.pin.outputs.version }}
         run: |
-          gh release create "$TAG" out/*.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"             --title "droidtop Browser $TAG"             --notes "Iceraven at $(jq -r .upstream.commit recipe/plugin-line/lines/stable/line.json | cut -c1-12) (Fenix ${{ steps.pin.outputs.version }}) with droidtop's recipe at ${GITHUB_SHA::12}."
+          set -euo pipefail
+          if [[ $GITHUB_REF_NAME == stable ]]; then
+            release_flags=(--latest)
+          else
+            release_flags=(--prerelease --latest=false)
+          fi
+          upstream=$(jq -r .upstream.commit recipe/plugin-line/lines/stable/line.json)
+          gh release create "$TAG" out/*.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            "${release_flags[@]}" --title "Droidtop Browser $TAG ($GITHUB_REF_NAME)" \
+            --notes "Iceraven at ${upstream:0:12} (Fenix $FENIX_VERSION) with Droidtop’s recipe at ${GITHUB_SHA:0:12}."
