@@ -71,22 +71,25 @@ internal class WebDownloadEndpoint(
 
         /** Resolve after the activity's broker handshake; retain the endpoint that owns any accepted leases. */
         fun activitySink(): WebDownloadSink = object : WebDownloadSink {
-            private var selected: WebDownloadSink? = null
-            private fun endpoint(): WebDownloadSink? = selected ?: DroidtopLink.loadedPluginId()?.let { id ->
-                current[id]?.takeUnless { it.disconnected.get() }?.downloads
+            private var selected: WebDownloadEndpoint? = null
+            private fun endpoint(): WebDownloadEndpoint? = selected ?: DroidtopLink.loadedPluginId()?.let { id ->
+                current[id]
             }
-            override fun available(): Boolean = endpoint()?.available() == true
+            override fun available(): Boolean = endpoint()?.let { target ->
+                !target.disconnected.get() && target.downloads.available()
+            } == true
+
             override fun offer(token: String, metadata: JSONObject, response: Response, result: (String, Boolean) -> Unit): Boolean {
-                val target = endpoint() ?: return false
-                return target.offer(token, metadata, response, result).also { offered ->
+                val target = endpoint()?.takeUnless { it.disconnected.get() } ?: return false
+                return target.downloads.offer(token, metadata, response, result).also { offered ->
                     if (offered) selected = target
                 }
             }
-            override fun discard(token: String, offerId: String) { selected?.discard(token, offerId) }
-            override fun cancelOffers(token: String) { selected?.cancelOffers(token) }
+            override fun discard(token: String, offerId: String) { selected?.downloads?.discard(token, offerId) }
+            override fun cancelOffers(token: String) { selected?.downloads?.cancelOffers(token) }
             override fun afterTransfers(token: String, cleanup: () -> Unit) {
                 val target = selected
-                if (target == null) cleanup() else target.afterTransfers(token, cleanup)
+                if (target == null) cleanup() else target.downloads.afterTransfers(token, cleanup)
             }
         }
     }
