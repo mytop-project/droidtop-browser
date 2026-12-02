@@ -106,6 +106,14 @@ object DroidtopLink {
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {}
+
+            override fun onNullBinding(name: ComponentName?) {
+                connected.countDown()
+            }
+
+            override fun onBindingDied(name: ComponentName?) {
+                connected.countDown()
+            }
         }
         val intent = Intent(DOOR_ACTION).setPackage(DROIDTOP_PACKAGE)
         // The connection's answer on a thread of its own, never the main thread, which Fenix may keep busy while it starts.
