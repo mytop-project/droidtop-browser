@@ -55,16 +55,20 @@ internal class RemoteWebView(
 
     override fun open(token: String?, hostToken: IBinder?, displayId: Int, width: Int, height: Int, densityDpi: Int) {
         if (!caller() || token.isNullOrBlank() || token.length > 256 || hostToken == null) return
-        main.post {
-            if (disconnected || pages.containsKey(token)) return@post
+        val openPage = Runnable {
+            if (disconnected) {
+                unavailable(token, "surface_closed")
+                return@Runnable
+            }
+            if (pages.containsKey(token)) return@Runnable
             if (!validSize(width, height, densityDpi)) {
                 unavailable(token, "invalid_size")
-                return@post
+                return@Runnable
             }
             // Each relay owns one page. Cookie isolation comes from the page's unique Gecko context, not this cap.
             if (pages.isNotEmpty()) {
                 unavailable(token, "session_busy")
-                return@post
+                return@Runnable
             }
             runCatching {
                 val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(displayId)
@@ -99,6 +103,7 @@ internal class RemoteWebView(
                 unavailable(token, "surface_open_failed")
             }
         }
+        if (!main.post(openPage)) unavailable(token, "surface_closed")
     }
 
     /** Called off the host's UI thread. A bounded UI handoff prevents a blocked browser from stranding the host. */
