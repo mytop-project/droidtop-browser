@@ -92,12 +92,13 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         try { worker.execute {
             val output = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
             try {
+                if (offers[id] !== offer) return@execute
                 offer.response.body.useStream { input ->
                     val buffer = ByteArray(32 * 1024)
                     var total = 0L
-                    while (true) {
+                    while (offers[id] === offer) {
                         val count = input.read(buffer)
-                        if (count < 0) break
+                        if (count < 0 || offers[id] !== offer) break
                         if (count == 0) continue
                         total += count
                         check(total <= MAX_BYTES) { "Download exceeded size limit" }
@@ -115,8 +116,8 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
                 drained(token)
             }
         } } catch (rejected: java.util.concurrent.RejectedExecutionException) {
-            pipe[0].close()
             cancel(token, id, "Download worker unavailable")
+            runCatching { pipe[0].close() }
             return null
         }
         return pipe[0]
