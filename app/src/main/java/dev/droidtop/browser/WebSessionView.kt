@@ -56,6 +56,8 @@ internal class WebSessionView(
 
     private val mode: String get() = request?.optString("mode").orEmpty()
     private val endsWithDone: Boolean get() = mode == "sign_in" || mode == "check"
+    private val downloadLimit: Int get() = request?.optInt("maxDownloads", 1)?.coerceIn(1, 16) ?: 1
+    private val hasDownloadSlot: Boolean get() = captured.size + pendingDownloads < downloadLimit
 
     fun open(given: String) {
         answered = false
@@ -171,7 +173,7 @@ internal class WebSessionView(
             setPadding(dp(16), 0, dp(16), dp(6))
             visibility = android.view.View.GONE
         }.also { root.addView(it) }
-        val max = asked.optInt("maxDownloads", 0)
+        val max = downloadLimit
         if (mode == "open" && max > 1) {
             takenLine = TextView(context).apply {
                 text = "0 of $max taken"
@@ -258,7 +260,7 @@ internal class WebSessionView(
     }
 
     private fun capture(url: String, fileName: String?, size: Long?, mimeType: String?, cookie: String?, userAgent: String?) {
-        if (mode != "open" || answered || !acceptingDownloads) return
+        if (mode != "open" || answered || !acceptingDownloads || !alive() || !hasDownloadSlot) return
         if (!url.startsWith("https://")) {
             downloadFailure("This download has no transferable body or secure web address", "download_not_replayable")
             return
@@ -272,15 +274,13 @@ internal class WebSessionView(
             userAgent?.let { put("userAgent", it) }
             currentUrl?.let { put("referer", it) }
         }
-        val max = request?.optInt("maxDownloads", 1)?.coerceAtLeast(1) ?: 1
-        if (captured.size >= max) finishWith(completed = true) else takenLine?.text = "${captured.size} of $max taken"
+        updateDownloadCount()
     }
 
     private fun captureBody(response: mozilla.components.concept.fetch.Response, fileName: String?, size: Long?, mimeType: String?) {
         val given = token
         val sink = bodyDownloads
         val sourceUrl = currentUrl ?: request?.optString("url")
-        val max = request?.optInt("maxDownloads", 1)?.coerceIn(1, 16) ?: 1
         if (mode == "open" && !answered && alive() && (sink == null || !sink.available())) {
             response.close()
             downloadFailure("Update Droidtop to transfer this download from Browser", "download_capability_required")
@@ -288,7 +288,7 @@ internal class WebSessionView(
         }
         if (mode != "open" || answered || !acceptingDownloads || !alive() || given == null || sink == null ||
             sourceUrl == null || !sourceUrl.startsWith("https://") || sourceUrl.length > 4096 ||
-            (size ?: -1) > RemoteWebDownloads.MAX_BYTES || captured.size + pendingDownloads >= max) {
+            (size ?: -1) > RemoteWebDownloads.MAX_BYTES || !hasDownloadSlot) {
             response.close()
             if (mode == "open" && !answered && alive()) downloadFailure(
                 "This download needs the embedded browser's body transfer", "download_body_unavailable")
@@ -305,8 +305,7 @@ internal class WebSessionView(
             pendingDownloads--
             if (accepted && alive() && !answered) {
                 captured += JSONObject().put("streamOfferId", id)
-                if (captured.size >= max) finishWith(completed = true)
-                else takenLine?.text = "${captured.size} of $max taken"
+                updateDownloadCount()
             } else {
                 if (accepted) sink.discard(given, id)
                 if (alive() && !answered) downloadFailure("Droidtop could not accept this download", "download_refused")
@@ -317,6 +316,12 @@ internal class WebSessionView(
             response.close()
             downloadFailure("This download could not be offered to Droidtop", "download_refused")
         }
+    }
+
+    private fun updateDownloadCount() {
+        val limit = downloadLimit
+        if (captured.size >= limit) finishWith(completed = true)
+        else takenLine?.text = "${captured.size} of $limit taken"
     }
 
     private fun downloadFailure(message: String, code: String) {
