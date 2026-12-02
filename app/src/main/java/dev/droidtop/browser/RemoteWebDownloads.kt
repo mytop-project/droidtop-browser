@@ -10,6 +10,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import mozilla.components.concept.fetch.Response
 import org.json.JSONObject
 
@@ -32,7 +33,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
     override fun available(): Boolean = !closed.get()
 
     private class Offer(val token: String, val response: Response, val result: (String, Boolean) -> Unit) {
-        val acknowledged = AtomicBoolean()
+        val accepted = AtomicReference<Boolean?>()
         val claimed = AtomicBoolean()
         @Volatile var writer: ParcelFileDescriptor? = null
         @Volatile var progressed = SystemClock.uptimeMillis()
@@ -57,7 +58,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
 
     fun acknowledge(token: String, id: String, accepted: Boolean) {
         val offer = offers[id]?.takeIf { it.token == token } ?: return
-        if (!offer.acknowledged.compareAndSet(false, true)) return
+        if (!offer.accepted.compareAndSet(null, accepted)) return
         if (!accepted) {
             offers.remove(id, offer)
             runCatching { offer.response.close() }
@@ -67,7 +68,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
     }
 
     fun open(token: String, id: String): ParcelFileDescriptor? {
-        val offer = offers[id]?.takeIf { it.token == token && it.acknowledged.get() } ?: return null
+        val offer = offers[id]?.takeIf { it.token == token && it.accepted.get() == true } ?: return null
         if (closed.get() || !offer.claimed.compareAndSet(false, true)) return null
         val pipe = runCatching { ParcelFileDescriptor.createReliablePipe() }.getOrElse {
             cancel(token, id, "Download pipe could not open")
@@ -129,7 +130,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         runCatching { offer.writer?.closeWithError(reason) }
         runCatching { offer.response.close() }
         drained(token)
-        if (offer.acknowledged.compareAndSet(false, true)) main.post { offer.result(id, false) }
+        if (offer.accepted.compareAndSet(null, false)) main.post { offer.result(id, false) }
     }
 
     override fun discard(token: String, offerId: String) = cancel(token, offerId)
