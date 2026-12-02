@@ -35,6 +35,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
     private class Offer(val token: String, val response: Response, val result: (String, Boolean) -> Unit) {
         val accepted = AtomicReference<Boolean?>()
         val claimed = AtomicBoolean()
+        val expiresAt = SystemClock.elapsedRealtime() + OFFER_LIFETIME_MS
         @Volatile var writer: ParcelFileDescriptor? = null
         @Volatile var progressed = SystemClock.uptimeMillis()
     }
@@ -45,7 +46,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         val id = UUID.randomUUID().toString()
         val offer = Offer(token, response, result)
         offers[id] = offer
-        postOfferTimeout(id, offer, 60_000) {
+        postOfferTimeout(id, offer, OFFER_LIFETIME_MS) {
             // The opener and expiry timer compete for the same one-use claim.
             if (offer.claimed.compareAndSet(false, true)) cancel(token, id, "Download offer expired")
         }
@@ -71,6 +72,10 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
     fun open(token: String, id: String): ParcelFileDescriptor? {
         val offer = offers[id]?.takeIf { it.token == token && it.accepted.get() == true } ?: return null
         if (closed.get() || !offer.claimed.compareAndSet(false, true)) return null
+        if (SystemClock.elapsedRealtime() >= offer.expiresAt) {
+            cancel(token, id, "Download offer expired")
+            return null
+        }
         val pipe = runCatching { ParcelFileDescriptor.createReliablePipe() }.getOrElse {
             cancel(token, id, "Download pipe could not open")
             return null
@@ -176,5 +181,8 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         worker.shutdownNow()
     }
 
-    companion object { const val MAX_BYTES = 64L * 1024 * 1024 * 1024 }
+    companion object {
+        private const val OFFER_LIFETIME_MS = 60_000L
+        const val MAX_BYTES = 64L * 1024 * 1024 * 1024
+    }
 }
