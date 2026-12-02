@@ -85,6 +85,7 @@ internal class WebDownloadEndpoint(
                     if (offered) selected = target
                 }
             }
+            override fun pending(token: String, offerId: String): Boolean = selected?.downloads?.pending(token, offerId) == true
             override fun discard(token: String, offerId: String) { selected?.downloads?.discard(token, offerId) }
             override fun cancelOffers(token: String) { selected?.downloads?.cancelOffers(token) }
             override fun afterTransfers(token: String, cleanup: () -> Unit) {

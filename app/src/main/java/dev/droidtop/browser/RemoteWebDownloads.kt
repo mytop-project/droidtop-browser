@@ -19,6 +19,7 @@ import org.json.JSONObject
 internal interface WebDownloadSink {
     fun available(): Boolean = true
     fun offer(token: String, metadata: JSONObject, response: Response, result: (String, Boolean) -> Unit): Boolean
+    fun pending(token: String, offerId: String): Boolean
     fun discard(token: String, offerId: String)
     fun cancelOffers(token: String)
     fun afterTransfers(token: String, cleanup: () -> Unit)
@@ -157,6 +158,12 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         runCatching { offer.writer?.closeWithError(reason) }
         runCatching { offer.response.close() }
         drained(token)
+    }
+
+    override fun pending(token: String, offerId: String): Boolean {
+        val offer = offers[offerId] ?: return false
+        return offer.token == token && offer.accepted.get() == true && !offer.claimed.get() &&
+            SystemClock.elapsedRealtime() < offer.expiresAt
     }
 
     override fun discard(token: String, offerId: String) = cancel(token, offerId)

@@ -402,6 +402,16 @@ internal class WebSessionView(
                 showFailure("The session could not be read back", "session_read_failed", preserveSession = true) { finishWith(completed, handoff) }
                 return@read
             }
+            val activeToken = token
+            val sink = bodyDownloads
+            if (activeToken != null && captured.any { sink?.pending(activeToken, it.optString("streamOfferId")) != true }) {
+                captured.forEach { sink?.discard(activeToken, it.optString("streamOfferId")) }
+                captured.clear()
+                answered = false
+                refreshDownloadControls()
+                downloadFailure("A selected download expired. Select the files again.", "download_expired")
+                return@read
+            }
             val handoffUrl = handoff?.takeIf { it.generation == navigationGeneration }?.args?.optString("url")
             val args = JSONObject().put("token", token).put("completed", completed).put("cookies", cookies)
                 .put("downloads", JSONArray(captured)).put("handoffUrl", handoffUrl ?: JSONObject.NULL)
