@@ -42,15 +42,19 @@ object DroidtopLink {
 
     internal fun connected(id: String, given: IPluginHostBroker) {
         Log.i(TAG, "droidtop connected this browser as $id")
-        pluginId = id
-        broker = given
-        lock.withLock { arrived.signalAll() }
+        lock.withLock {
+            pluginId = id
+            broker = given
+            arrived.signalAll()
+        }
     }
 
     internal fun disconnected(id: String) {
-        if (pluginId == id) {
-            broker = null
-            pluginId = null
+        lock.withLock {
+            if (pluginId == id) {
+                broker = null
+                pluginId = null
+            }
         }
     }
 
@@ -87,7 +91,7 @@ object DroidtopLink {
         val current = broker ?: return null
         val request = JSONObject().put("api", api).put("version", 1).put("op", op).put("args", args)
         return runCatching { JSONObject(current.call(request.toString())) }.getOrElse {
-            broker = null
+            lock.withLock { if (broker === current) broker = null }
             null
         }
     }
@@ -105,14 +109,16 @@ object DroidtopLink {
         }
         val intent = Intent(DOOR_ACTION).setPackage(DROIDTOP_PACKAGE)
         // The connection's answer on a thread of its own, never the main thread, which Fenix may keep busy while it starts.
+        val callbacks = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Executors.newSingleThreadExecutor() else null
         val bound = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                context.bindService(intent, Context.BIND_AUTO_CREATE, Executors.newSingleThreadExecutor(), connection)
+                context.bindService(intent, Context.BIND_AUTO_CREATE, requireNotNull(callbacks), connection)
             } else {
                 context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
             }
         }.onFailure { Log.w(TAG, "binding droidtop's door failed", it) }.getOrDefault(false)
         if (!bound) {
+            callbacks?.shutdown()
             Log.w(TAG, "droidtop's door could not be bound")
             return false
         }
@@ -129,6 +135,7 @@ object DroidtopLink {
             opened
         } finally {
             runCatching { context.unbindService(connection) }
+            callbacks?.shutdown()
         }
     }
 
