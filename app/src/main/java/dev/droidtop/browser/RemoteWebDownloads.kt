@@ -49,7 +49,8 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         }, 60_000)
         return runCatching { emit(token, id, metadata.toString()); true }.getOrElse {
             offers.remove(id, offer)
-            response.close()
+            runCatching { response.close() }
+            drained(token)
             false
         }
     }
@@ -59,7 +60,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         if (!offer.acknowledged.compareAndSet(false, true)) return
         if (!accepted) {
             offers.remove(id, offer)
-            offer.response.close()
+            runCatching { offer.response.close() }
             drained(token)
         }
         main.post { offer.result(id, accepted) }
@@ -73,6 +74,11 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
             return null
         }
         offer.writer = pipe[1]
+        if (offers[id] !== offer) {
+            runCatching { pipe[0].close() }
+            runCatching { pipe[1].close() }
+            return null
+        }
         offer.progressed = SystemClock.uptimeMillis()
         watch(token, id, offer)
         main.postDelayed({ if (offers[id] === offer) cancel(token, id, "Download exceeded time limit") }, 60 * 60_000L)
@@ -97,7 +103,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
                 runCatching { pipe[1].closeWithError("Browser download failed") }
             } finally {
                 runCatching { output.close() }
-                offer.response.close()
+                runCatching { offer.response.close() }
                 offers.remove(id, offer)
                 drained(token)
             }
@@ -121,7 +127,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         val offer = offers[id]?.takeIf { it.token == token } ?: return
         if (!offers.remove(id, offer)) return
         runCatching { offer.writer?.closeWithError(reason) }
-        offer.response.close()
+        runCatching { offer.response.close() }
         drained(token)
         if (offer.acknowledged.compareAndSet(false, true)) main.post { offer.result(id, false) }
     }
