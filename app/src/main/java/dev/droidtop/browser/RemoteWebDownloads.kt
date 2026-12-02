@@ -136,9 +136,11 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
     }
 
     private fun watch(token: String, id: String, offer: Offer) {
-        postOfferTimeout(id, offer, 60_000) {
-            if (SystemClock.uptimeMillis() - offer.progressed >= 60_000) cancel(token, id, "Download stalled")
-            else watch(token, id, offer)
+        val remaining = offer.progressed + STALL_TIMEOUT_MS - SystemClock.uptimeMillis()
+        if (remaining <= 0) {
+            cancel(token, id, "Download stalled")
+        } else {
+            postOfferTimeout(id, offer, remaining) { watch(token, id, offer) }
         }
     }
 
@@ -184,6 +186,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
 
     companion object {
         private const val OFFER_LIFETIME_MS = 60_000L
+        private const val STALL_TIMEOUT_MS = 60_000L
         const val MAX_BYTES = 64L * 1024 * 1024 * 1024
     }
 }
