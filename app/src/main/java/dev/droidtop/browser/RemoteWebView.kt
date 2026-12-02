@@ -104,23 +104,42 @@ internal class RemoteWebView(
     /** Called off the host's UI thread. A bounded UI handoff prevents a blocked browser from stranding the host. */
     override fun surface(token: String?): SurfaceControlViewHost.SurfacePackage? {
         if (!caller() || token == null) return null
-        if (Looper.myLooper() == Looper.getMainLooper()) return pages[token]?.container?.surfacePackage
+        fun currentSurface() = runCatching { pages[token]?.container?.surfacePackage }.getOrNull()
+        if (Looper.myLooper() == Looper.getMainLooper()) return currentSurface()
         val ready = CountDownLatch(1)
         var result: SurfaceControlViewHost.SurfacePackage? = null
         val gate = Any()
         var expired = false
-        main.post {
-            synchronized(gate) {
-                if (!expired) result = pages[token]?.container?.surfacePackage
+        val task = Runnable {
+            try {
+                if (synchronized(gate) { expired }) return@Runnable
+                val surface = currentSurface()
+                val late = synchronized(gate) {
+                    if (expired) true else {
+                        result = surface
+                        false
+                    }
+                }
+                if (late) runCatching { surface?.release() }
+            } finally {
+                ready.countDown()
             }
-            ready.countDown()
         }
-        if (!ready.await(2, TimeUnit.SECONDS)) synchronized(gate) {
+        if (!main.post(task)) return null
+        val arrived = try {
+            ready.await(2, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (arrived) return result
+        val abandoned = synchronized(gate) {
             expired = true
-            result?.release()
-            result = null
+            result.also { result = null }
         }
-        return result
+        main.removeCallbacks(task)
+        runCatching { abandoned?.release() }
+        return null
     }
 
     override fun resize(token: String?, width: Int, height: Int, densityDpi: Int) {
