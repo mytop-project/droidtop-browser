@@ -46,6 +46,7 @@ internal class WebSessionView(
     private var takenLine: TextView? = null
     private var errorLine: TextView? = null
     private var currentUrl: String? = null
+    private var navigationGeneration = 0L
     private var currentTitle: String? = null
     private var canGoBack = false
     private var answered = false
@@ -197,6 +198,7 @@ internal class WebSessionView(
 
     private val observer = object : EngineSession.Observer {
         override fun onLocationChange(url: String, hasUserGesture: Boolean) {
+            navigationGeneration++
             currentUrl = url
             location?.text = Uri.parse(url).host.orEmpty()
             navigationEvent()
@@ -214,7 +216,7 @@ internal class WebSessionView(
 
         override fun onLoadingStateChange(loading: Boolean) {
             event(JSONObject().put("type", "loading").put("loading", loading))
-            if (!loading) reportPage()
+            if (loading) navigationGeneration++ else reportPage()
         }
 
         override fun onExternalResource(
@@ -241,12 +243,13 @@ internal class WebSessionView(
         if (mode == "browse" || answered) return
         val asked = request ?: return
         val url = currentUrl ?: return
+        val generation = navigationGeneration
         val host = Uri.parse(url).host ?: return
         val domains = asked.optJSONArray("domains").strings()
         val doneCookie = asked.optString("doneCookie").takeIf { !asked.isNull("doneCookie") && it.isNotBlank() }
         val approvedHost = domains.any { host == it || host.endsWith(".$it") }
         SessionCookies.read(sessionContext, if (approvedHost) domains + host else domains) { cookies ->
-            if (cookies == null || answered || !alive()) return@read
+            if (cookies == null || generation != navigationGeneration || answered || !alive()) return@read
             val args = JSONObject().put("token", token).put("url", url).put("title", currentTitle.orEmpty())
                 .put("cookies", cookies.optString(host))
             if (doneCookie != null) {
@@ -254,7 +257,9 @@ internal class WebSessionView(
             }
             Thread {
                 val finish = DroidtopLink.call("web.view", "report_page", args)?.optJSONObject("data")?.optBoolean("finish") == true
-                if (finish) main.post { finishWith(completed = true) }
+                if (finish) main.post {
+                    if (generation == navigationGeneration && !answered && alive()) finishWith(completed = true)
+                }
             }.start()
         }
     }
