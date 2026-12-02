@@ -108,7 +108,7 @@ class DroidtopInterfaceService : Service() {
         override fun cancelJob(pluginId: String?, jobId: String?) {}
         @Synchronized
         override fun attachRelay(pluginId: String?, name: String?, relay: IBinder?) {
-            if (destroyed || !caller() || pluginId == null || !DroidtopLink.hasPlugin(pluginId) || relay == null) return
+            if (destroyed || !caller() || pluginId == null || !DroidtopLink.ownsPlugin(pluginId, this) || relay == null) return
             if (name == WebDownloadEndpoint.RELAY) {
                 if (bodyEndpoints.size >= 16) return
                 WebDownloadEndpoint(context, pluginId, IWebDownloadHost.Stub.asInterface(relay),

@@ -57,6 +57,8 @@ object DroidtopLink {
     }
 
     internal fun hasPlugin(id: String): Boolean = connection?.pluginId == id
+    internal fun ownsPlugin(id: String, owner: Any): Boolean =
+        connection?.let { it.pluginId == id && it.owner === owner } == true
     internal fun loadedPluginId(): String? = connection?.pluginId
 
     /**
