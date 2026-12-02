@@ -33,7 +33,7 @@ class DroidtopInterfaceService : Service() {
     override fun onDestroy() {
         // Unbinding a verified host does not necessarily call unloadPlugin, and the ordinary browser can keep
         // this process alive. Remove static body endpoint references when this service's bindings are gone.
-        runtimes.toList().forEach { it.dispose() }
+        runtimes.toList().forEach { it.dispose(terminal = true) }
         runtimes.clear()
         DroidtopLink.loadedPluginId()?.let(DroidtopLink::disconnected)
         super.onDestroy()
@@ -42,7 +42,11 @@ class DroidtopInterfaceService : Service() {
     private class Runtime(private val context: Context) : IPluginRuntime.Stub() {
         private val remotes = CopyOnWriteArrayList<RemoteWebView>()
         private val bodyEndpoints = CopyOnWriteArrayList<WebDownloadEndpoint>()
-        fun dispose() {
+        private var destroyed = false
+
+        @Synchronized
+        fun dispose(terminal: Boolean = false) {
+            if (terminal) destroyed = true
             remotes.toList().forEach { it.disconnect() }
             remotes.clear()
             bodyEndpoints.toList().forEach { it.disconnect() }
@@ -56,6 +60,7 @@ class DroidtopInterfaceService : Service() {
         override fun unregisterCallback(callback: IPluginRuntimeCallback?) {}
         override fun loadPlugin(pluginId: String?, installDir: String?, entryClass: String?, rootApproved: Boolean, broker: IPluginHostBroker?) = false
 
+        @Synchronized
         override fun loadContained(
             pluginId: String?,
             manifestJson: String?,
@@ -64,7 +69,7 @@ class DroidtopInterfaceService : Service() {
             broker: IPluginHostBroker?,
         ): Boolean {
             files?.forEach { runCatching { it.close() } }
-            if (!caller() || pluginId == null || broker == null) return false
+            if (destroyed || !caller() || pluginId == null || broker == null) return false
             DroidtopLink.connected(pluginId, broker)
             return true
         }
@@ -81,8 +86,9 @@ class DroidtopInterfaceService : Service() {
         override fun detachScreen(pluginId: String?) {}
         override fun lastLoadError(pluginId: String?): String? = null
 
+        @Synchronized
         override fun unloadPlugin(pluginId: String?) {
-            if (caller() && pluginId != null) {
+            if (!destroyed && caller() && pluginId != null) {
                 dispose()
                 DroidtopLink.disconnected(pluginId)
             }
@@ -98,8 +104,9 @@ class DroidtopInterfaceService : Service() {
 
         override fun startJob(pluginId: String?, capability: String?, argsJson: String?, jobId: String?) = false
         override fun cancelJob(pluginId: String?, jobId: String?) {}
+        @Synchronized
         override fun attachRelay(pluginId: String?, name: String?, relay: IBinder?) {
-            if (!caller() || pluginId == null || !DroidtopLink.hasPlugin(pluginId) || relay == null) return
+            if (destroyed || !caller() || pluginId == null || !DroidtopLink.hasPlugin(pluginId) || relay == null) return
             if (name == WebDownloadEndpoint.RELAY) {
                 if (bodyEndpoints.size >= 16) return
                 WebDownloadEndpoint(context, pluginId, IWebDownloadHost.Stub.asInterface(relay),
