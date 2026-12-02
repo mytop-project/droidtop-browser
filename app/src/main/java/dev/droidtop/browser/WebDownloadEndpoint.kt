@@ -69,8 +69,9 @@ internal class WebDownloadEndpoint(
             override fun available(): Boolean = endpoint()?.available() == true
             override fun offer(token: String, metadata: JSONObject, response: Response, result: (String, Boolean) -> Unit): Boolean {
                 val target = endpoint() ?: return false
-                selected = target
-                return target.offer(token, metadata, response, result)
+                return target.offer(token, metadata, response, result).also { offered ->
+                    if (offered) selected = target
+                }
             }
             override fun discard(token: String, offerId: String) { selected?.discard(token, offerId) }
             override fun cancelOffers(token: String) { selected?.cancelOffers(token) }
