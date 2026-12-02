@@ -62,13 +62,15 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
 
     fun acknowledge(token: String, id: String, accepted: Boolean) {
         val offer = offers[id]?.takeIf { it.token == token } ?: return
-        if (!offer.accepted.compareAndSet(null, accepted)) return
+        synchronized(offer) {
+            if (offers[id] !== offer || !offer.accepted.compareAndSet(null, accepted)) return
+            if (!accepted) removeOffer(id, offer)
+            main.post { offer.result(id, accepted) }
+        }
         if (!accepted) {
-            removeOffer(id, offer)
             runCatching { offer.response.close() }
             drained(token)
         }
-        main.post { offer.result(id, accepted) }
     }
 
     fun open(token: String, id: String): ParcelFileDescriptor? {
@@ -148,11 +150,13 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
 
     fun cancel(token: String, id: String, reason: String = "Download cancelled") {
         val offer = offers[id]?.takeIf { it.token == token } ?: return
-        if (!removeOffer(id, offer)) return
+        synchronized(offer) {
+            if (!removeOffer(id, offer)) return
+            if (offer.accepted.compareAndSet(null, false)) main.post { offer.result(id, false) }
+        }
         runCatching { offer.writer?.closeWithError(reason) }
         runCatching { offer.response.close() }
         drained(token)
-        if (offer.accepted.compareAndSet(null, false)) main.post { offer.result(id, false) }
     }
 
     override fun discard(token: String, offerId: String) = cancel(token, offerId)
