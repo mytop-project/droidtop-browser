@@ -275,7 +275,7 @@ internal class WebSessionView(
             main.post {
                 reportingPage = false
                 if (finish && report.generation == navigationGeneration && !answered && alive()) {
-                    finishWith(completed = true)
+                    finishWith(completed = true, handoff = report.takeIf { mode == "open" })
                 }
                 sendPendingPageReport()
             }
@@ -353,7 +353,7 @@ internal class WebSessionView(
     }
 
     /** Answers droidtop with what the page left, takes the session out of the private store and closes. */
-    private fun finishWith(completed: Boolean) {
+    private fun finishWith(completed: Boolean, handoff: PageReport? = null) {
         if (answered) return
         if (!completed) return abort()
         answered = true
@@ -371,11 +371,12 @@ internal class WebSessionView(
         SessionCookies.read(sessionContext, domains) { cookies ->
             if (cookies == null) {
                 answered = false
-                showFailure("The session could not be read back", "session_read_failed", preserveSession = true) { finishWith(completed) }
+                showFailure("The session could not be read back", "session_read_failed", preserveSession = true) { finishWith(completed, handoff) }
                 return@read
             }
+            val handoffUrl = handoff?.takeIf { it.generation == navigationGeneration }?.args?.optString("url")
             val args = JSONObject().put("token", token).put("completed", completed).put("cookies", cookies)
-                .put("downloads", JSONArray(captured))
+                .put("downloads", JSONArray(captured)).put("handoffUrl", handoffUrl ?: JSONObject.NULL)
             engine.settings.userAgentString?.let { args.put("userAgent", it) }
             Thread {
                 val reply = DroidtopLink.call("web.view", "finish", args)
