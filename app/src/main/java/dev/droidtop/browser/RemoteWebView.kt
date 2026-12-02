@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.SurfaceControlViewHost
 import android.view.WindowManager
@@ -73,8 +74,9 @@ internal class RemoteWebView(
                     .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION, null)
                     .createConfigurationContext(config)
                 val themed = ContextThemeWrapper(windowContext, android.R.style.Theme_Material_NoActionBar)
+                val root = FrameLayout(themed)
                 val container = SurfaceControlViewHost(themed, display, hostToken)
-                val page = Page(container, FrameLayout(themed), densityDpi)
+                val page = Page(container, root, densityDpi)
                 pages[token] = page
                 container.setView(page.root, width, height)
                 page.controller = WebSessionView(
@@ -173,9 +175,13 @@ internal class RemoteWebView(
     private fun release(token: String) {
         val page = pages.remove(token) ?: return
         page.live = false
-        page.controller?.destroy()
+        runCatching { page.controller?.destroy() }.onFailure {
+            Log.w(DroidtopInterfaceService.TAG, "Could not close the embedded browser session")
+        }
         page.controller = null
-        page.container.release()
+        runCatching { page.container.release() }.onFailure {
+            Log.w(DroidtopInterfaceService.TAG, "Could not release the embedded browser surface")
+        }
         if (pages.isEmpty() && downloads.isEmpty()) disconnect()
     }
 
