@@ -34,39 +34,37 @@ object DroidtopLink {
     private const val CONNECT_MS = 5_000L
     private const val TAG = "DroidtopBrowser"
 
-    @Volatile private var broker: IPluginHostBroker? = null
-    @Volatile private var pluginId: String? = null
+    private data class Connection(val pluginId: String, val broker: IPluginHostBroker, val owner: Any)
+
+    @Volatile private var connection: Connection? = null
     /** Signalled when a broker arrives, so [ensureConnected] wakes at once rather than polling. */
     private val lock = ReentrantLock()
     private val arrived = lock.newCondition()
 
-    internal fun connected(id: String, given: IPluginHostBroker) {
+    internal fun connected(id: String, given: IPluginHostBroker, owner: Any) {
         Log.i(TAG, "droidtop connected this browser as $id")
         lock.withLock {
-            pluginId = id
-            broker = given
+            connection = Connection(id, given, owner)
             arrived.signalAll()
         }
     }
 
-    internal fun disconnected(id: String) {
+    internal fun disconnected(owner: Any, id: String? = null) {
         lock.withLock {
-            if (pluginId == id) {
-                broker = null
-                pluginId = null
-            }
+            val current = connection ?: return
+            if (current.owner === owner && (id == null || current.pluginId == id)) connection = null
         }
     }
 
-    internal fun hasPlugin(id: String): Boolean = pluginId == id && broker != null
-    internal fun loadedPluginId(): String? = pluginId?.takeIf { broker != null }
+    internal fun hasPlugin(id: String): Boolean = connection?.pluginId == id
+    internal fun loadedPluginId(): String? = connection?.pluginId
 
     /**
      * A broker, knocking on droidtop's door when there is none yet (droidtop binds back and hands one over). Blocks: not
      * on the main thread.
      */
     fun ensureConnected(context: Context): Boolean {
-        if (broker != null) return true
+        if (connection != null) return true
         // Each step says how it went in droidtop's log: on the console the browser waited and gave up with nothing to
         // say which step failed (2026-11-22).
         if (!isInstalled(context)) {
@@ -76,22 +74,22 @@ object DroidtopLink {
         if (!knock(context)) return false
         val until = SystemClock.uptimeMillis() + CONNECT_MS
         lock.withLock {
-            while (broker == null) {
+            while (connection == null) {
                 val left = until - SystemClock.uptimeMillis()
                 if (left <= 0) break
                 arrived.await(left, TimeUnit.MILLISECONDS)
             }
         }
-        if (broker == null) Log.w(TAG, "droidtop opened its door but did not connect this browser in ${CONNECT_MS / 1000} s")
-        return broker != null
+        if (connection == null) Log.w(TAG, "droidtop opened its door but did not connect this browser in ${CONNECT_MS / 1000} s")
+        return connection != null
     }
 
     /** One broker call; the parsed `{ok, data|error}` reply, or null with no broker or no answer. Blocks. */
     fun call(api: String, op: String, args: JSONObject): JSONObject? {
-        val current = broker ?: return null
+        val current = connection ?: return null
         val request = JSONObject().put("api", api).put("version", 1).put("op", op).put("args", args)
-        return runCatching { JSONObject(current.call(request.toString())) }.getOrElse {
-            lock.withLock { if (broker === current) broker = null }
+        return runCatching { JSONObject(current.broker.call(request.toString())) }.getOrElse {
+            lock.withLock { if (connection === current) connection = null }
             null
         }
     }

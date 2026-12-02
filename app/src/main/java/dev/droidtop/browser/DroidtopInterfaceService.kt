@@ -35,7 +35,6 @@ class DroidtopInterfaceService : Service() {
         // this process alive. Remove static body endpoint references when this service's bindings are gone.
         runtimes.toList().forEach { it.dispose(terminal = true) }
         runtimes.clear()
-        DroidtopLink.loadedPluginId()?.let(DroidtopLink::disconnected)
         super.onDestroy()
     }
 
@@ -46,7 +45,10 @@ class DroidtopInterfaceService : Service() {
 
         @Synchronized
         fun dispose(terminal: Boolean = false) {
-            if (terminal) destroyed = true
+            if (terminal) {
+                destroyed = true
+                DroidtopLink.disconnected(this)
+            }
             remotes.toList().forEach { it.disconnect() }
             remotes.clear()
             bodyEndpoints.toList().forEach { it.disconnect() }
@@ -70,7 +72,7 @@ class DroidtopInterfaceService : Service() {
         ): Boolean {
             files?.forEach { runCatching { it.close() } }
             if (destroyed || !caller() || pluginId == null || broker == null) return false
-            DroidtopLink.connected(pluginId, broker)
+            DroidtopLink.connected(pluginId, broker, this)
             return true
         }
 
@@ -90,7 +92,7 @@ class DroidtopInterfaceService : Service() {
         override fun unloadPlugin(pluginId: String?) {
             if (!destroyed && caller() && pluginId != null) {
                 dispose()
-                DroidtopLink.disconnected(pluginId)
+                DroidtopLink.disconnected(this, pluginId)
             }
         }
 
