@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.RemoteException
 import dev.droidtop.pluginhost.IWebDownloadHost
 import dev.droidtop.pluginhost.IWebDownloadProvider
 import java.util.concurrent.ConcurrentHashMap
@@ -30,8 +31,16 @@ internal class WebDownloadEndpoint(
 
     fun connect() {
         host.asBinder().linkToDeath(death, 0)
-        current[pluginId] = this
-        host.connected(this, arrayOf(RELAY))
+        val previous = current.put(pluginId, this)
+        try {
+            host.connected(this, arrayOf(RELAY))
+            if (disconnected.get()) throw RemoteException("Browser download relay disconnected during registration")
+        } catch (failure: Exception) {
+            current.compute(pluginId) { _, endpoint ->
+                if (endpoint != null && endpoint !== this) endpoint else previous?.takeUnless { it.disconnected.get() }
+            }
+            throw failure
+        }
     }
 
     private fun caller(): Boolean = !disconnected.get() && DroidtopLink.hasPlugin(pluginId) &&
