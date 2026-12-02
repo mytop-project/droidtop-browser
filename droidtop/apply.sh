@@ -38,6 +38,18 @@ need '</application>' "$manifest"
 need '<application' "$manifest"
 [ -d droidtop/vendor/mytop-plugins/android/aidl ] || { echo "apply.sh: droidtop/vendor/mytop-plugins is missing (browser-build.yml checks it out)" >&2; exit 1; }
 [ -f app/src/main/java/dev/droidtop/browser/WebViewActivity.kt ] || { echo "apply.sh: the adapter's sources are missing from app/src/main/java" >&2; exit 1; }
+# Compile the same plain Kotlin copier as Droidtop. Keep the source pinned
+# and verify it before placing it in AGP's existing Kotlin source directory.
+read -r net_revision copier_hash < droidtop/mytop-net.pin
+[[ "$net_revision" =~ ^[0-9a-f]{40}$ && "$copier_hash" =~ ^[0-9a-f]{64}$ ]] || { echo "apply.sh: invalid mytop-net pin" >&2; exit 1; }
+copier=dev/droidtop/shared/net/BoundedStreamCopy.kt
+copier_temp=$(mktemp)
+trap 'rm -f -- "$copier_temp"' EXIT
+curl --proto '=https' --fail --silent --show-error --location --retry 3 --max-time 60 \
+    "https://raw.githubusercontent.com/mytop-project/mytop-net/$net_revision/net/src/main/kotlin/$copier" -o "$copier_temp"
+printf '%s  %s\n' "$copier_hash" "$copier_temp" | sha256sum --check --status
+install -D -m 644 "$copier_temp" "app/src/main/java/$copier"
+
 # droidtop's AIDL where the build compiles AIDL by default (see build.part.gradle).
 mkdir -p app/src/main/aidl
 cp -R droidtop/vendor/mytop-plugins/android/aidl/. app/src/main/aidl/

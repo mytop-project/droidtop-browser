@@ -8,5 +8,8 @@ The files on this repository's plugin-core branch (droidtop's recipe) are copyri
 contributors and licensed under the GNU General Public License, version 3 or later. The MPL 2.0 permits
 combining its files with GPL-licensed files (MPL 2.0, section 3.3).
 
+The browser's bounded stream copier comes from Mytop Net (https://github.com/mytop-project/mytop-net),
+licensed under GNU General Public License version 3. Its exact source revision is in droidtop/mytop-net.pin.
+
 Firefox and Mozilla are trademarks of the Mozilla Foundation. This browser is not made or endorsed by
 Mozilla; droidtop/apply.sh replaces the Firefox name in the user interface.

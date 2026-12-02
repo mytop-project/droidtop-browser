@@ -4,9 +4,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import dev.droidtop.shared.net.BoundedStreamCopy
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -94,17 +96,17 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
             try {
                 if (offers[id] !== offer) return@execute
                 offer.response.body.useStream { input ->
-                    val buffer = ByteArray(32 * 1024)
-                    var total = 0L
-                    while (offers[id] === offer) {
-                        val count = input.read(buffer)
-                        if (count < 0 || offers[id] !== offer) break
-                        if (count == 0) continue
-                        total += count
-                        check(total <= MAX_BYTES) { "Download exceeded size limit" }
-                        output.write(buffer, 0, count)
-                        offer.progressed = SystemClock.uptimeMillis()
+                    fun ensureOffered() {
+                        if (offers[id] !== offer) throw CancellationException("Download offer was revoked")
                     }
+                    BoundedStreamCopy.copy(
+                        input,
+                        output,
+                        MAX_BYTES,
+                        beforeRead = ::ensureOffered,
+                        beforeWrite = { ensureOffered() },
+                        progress = { offer.progressed = SystemClock.uptimeMillis() },
+                    )
                 }
                 output.close()
             } catch (failure: Exception) {
