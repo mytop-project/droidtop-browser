@@ -46,7 +46,8 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         val offer = Offer(token, response, result)
         offers[id] = offer
         postOfferTimeout(id, offer, 60_000) {
-            if (!offer.claimed.get()) cancel(token, id, "Download offer expired")
+            // The opener and expiry timer compete for the same one-use claim.
+            if (offer.claimed.compareAndSet(false, true)) cancel(token, id, "Download offer expired")
         }
         return runCatching { emit(token, id, metadata.toString()); true }.getOrElse {
             removeOffer(id, offer)
