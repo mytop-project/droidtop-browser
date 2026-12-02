@@ -32,8 +32,8 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
     override fun available(): Boolean = !closed.get()
 
     private class Offer(val token: String, val response: Response, val result: (String, Boolean) -> Unit) {
-        val acknowledged = AtomicBoolean()
-        val claimed = AtomicBoolean()
+        var accepted: Boolean? = null
+        var claimed = false
         @Volatile var writer: ParcelFileDescriptor? = null
         @Volatile var progressed = SystemClock.uptimeMillis()
     }
@@ -45,7 +45,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         val offer = Offer(token, response, result)
         offers[id] = offer
         main.postDelayed({
-            if (!offer.claimed.get() && offers[id] === offer) cancel(token, id, "Download offer expired")
+            cancel(token, id, "Download offer expired", onlyUnclaimed = true)
         }, 60_000)
         return runCatching { emit(token, id, metadata.toString()); true }.getOrElse {
             offers.remove(id, offer)
@@ -56,23 +56,28 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
 
     fun acknowledge(token: String, id: String, accepted: Boolean) {
         val offer = offers[id]?.takeIf { it.token == token } ?: return
-        if (!offer.acknowledged.compareAndSet(false, true)) return
+        synchronized(offer) {
+            if (offers[id] !== offer || offer.accepted != null) return
+            offer.accepted = accepted
+            if (!accepted) offers.remove(id, offer)
+        }
         if (!accepted) {
-            offers.remove(id, offer)
-            offer.response.close()
+            runCatching { offer.response.close() }
             drained(token)
         }
-        main.post { offer.result(id, accepted) }
+        main.post { offer.result(id, accepted && offers[id] === offer) }
     }
 
     fun open(token: String, id: String): ParcelFileDescriptor? {
-        val offer = offers[id]?.takeIf { it.token == token && it.acknowledged.get() } ?: return null
-        if (closed.get() || !offer.claimed.compareAndSet(false, true)) return null
-        val pipe = runCatching { ParcelFileDescriptor.createReliablePipe() }.getOrElse {
-            cancel(token, id, "Download pipe could not open")
-            return null
+        val offer = offers[id]?.takeIf { it.token == token } ?: return null
+        val pipe = synchronized(offer) {
+            if (closed.get() || offers[id] !== offer || offer.accepted != true || offer.claimed) return null
+            offer.claimed = true
+            runCatching { ParcelFileDescriptor.createReliablePipe() }.getOrElse {
+                cancel(token, id, "Download pipe could not open")
+                return null
+            }.also { offer.writer = it[1] }
         }
-        offer.writer = pipe[1]
         offer.progressed = SystemClock.uptimeMillis()
         watch(token, id, offer)
         main.postDelayed({ if (offers[id] === offer) cancel(token, id, "Download exceeded time limit") }, 60 * 60_000L)
@@ -97,12 +102,12 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
                 runCatching { pipe[1].closeWithError("Browser download failed") }
             } finally {
                 runCatching { output.close() }
-                offer.response.close()
+                runCatching { offer.response.close() }
                 offers.remove(id, offer)
                 drained(token)
             }
         } } catch (rejected: java.util.concurrent.RejectedExecutionException) {
-            pipe[0].close()
+            runCatching { pipe[0].close() }
             cancel(token, id, "Download worker unavailable")
             return null
         }
@@ -117,13 +122,16 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         }, 60_000)
     }
 
-    fun cancel(token: String, id: String, reason: String = "Download cancelled") {
+    fun cancel(token: String, id: String, reason: String = "Download cancelled", onlyUnclaimed: Boolean = false) {
         val offer = offers[id]?.takeIf { it.token == token } ?: return
-        if (!offers.remove(id, offer)) return
+        val shouldReport = synchronized(offer) {
+            if ((onlyUnclaimed && offer.claimed) || !offers.remove(id, offer)) return
+            offer.accepted == null
+        }
         runCatching { offer.writer?.closeWithError(reason) }
-        offer.response.close()
+        runCatching { offer.response.close() }
         drained(token)
-        if (offer.acknowledged.compareAndSet(false, true)) main.post { offer.result(id, false) }
+        if (shouldReport) main.post { offer.result(id, false) }
     }
 
     override fun discard(token: String, offerId: String) = cancel(token, offerId)
