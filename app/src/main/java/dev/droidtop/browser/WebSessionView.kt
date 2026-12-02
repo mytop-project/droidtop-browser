@@ -47,6 +47,9 @@ internal class WebSessionView(
     private var errorLine: TextView? = null
     private var currentUrl: String? = null
     private var navigationGeneration = 0L
+    private data class PageReport(val generation: Long, val args: JSONObject)
+    private var pendingPageReport: PageReport? = null
+    private var reportingPage = false
     private var currentTitle: String? = null
     private var canGoBack = false
     private var answered = false
@@ -255,13 +258,28 @@ internal class WebSessionView(
             if (doneCookie != null) {
                 args.put("signedIn", domains.any { domain -> cookies.optString(domain).split(';').any { it.trim().startsWith("$doneCookie=") } })
             }
-            Thread {
-                val finish = DroidtopLink.call("web.view", "report_page", args)?.optJSONObject("data")?.optBoolean("finish") == true
-                if (finish) main.post {
-                    if (generation == navigationGeneration && !answered && alive()) finishWith(completed = true)
-                }
-            }.start()
+            pendingPageReport = PageReport(generation, args)
+            sendPendingPageReport()
         }
+    }
+
+    private fun sendPendingPageReport() {
+        if (reportingPage) return
+        val report = pendingPageReport ?: return
+        pendingPageReport = null
+        if (report.generation != navigationGeneration || answered || !alive()) return
+        reportingPage = true
+        val args = report.args
+        Thread {
+            val finish = DroidtopLink.call("web.view", "report_page", args)?.optJSONObject("data")?.optBoolean("finish") == true
+            main.post {
+                reportingPage = false
+                if (finish && report.generation == navigationGeneration && !answered && alive()) {
+                    finishWith(completed = true)
+                }
+                sendPendingPageReport()
+            }
+        }.start()
     }
 
     private fun capture(url: String, fileName: String?, size: Long?, mimeType: String?, cookie: String?, userAgent: String?) {
@@ -444,6 +462,8 @@ internal class WebSessionView(
 
     private fun releaseViewAndSession() {
         acceptingDownloads = false
+        pendingPageReport = null
+        navigationGeneration++
         val kept = session
         session = null
         kept?.unregister(observer)
