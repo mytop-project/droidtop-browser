@@ -44,12 +44,12 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         val id = UUID.randomUUID().toString()
         val offer = Offer(token, response, result)
         offers[id] = offer
-        main.postDelayed({
+        schedule(id, offer, 60_000) {
             cancel(token, id, "Download offer expired", onlyUnclaimed = true)
-        }, 60_000)
+        }
         return runCatching { emit(token, id, metadata.toString()); true }.getOrElse {
-            offers.remove(id, offer)
-            response.close()
+            retire(id, offer)
+            runCatching { response.close() }
             false
         }
     }
@@ -59,7 +59,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         synchronized(offer) {
             if (offers[id] !== offer || offer.accepted != null) return
             offer.accepted = accepted
-            if (!accepted) offers.remove(id, offer)
+            if (!accepted) retire(id, offer)
         }
         if (!accepted) {
             runCatching { offer.response.close() }
@@ -80,7 +80,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         }
         offer.progressed = SystemClock.uptimeMillis()
         watch(token, id, offer)
-        main.postDelayed({ if (offers[id] === offer) cancel(token, id, "Download exceeded time limit") }, 60 * 60_000L)
+        schedule(id, offer, 60 * 60_000L) { cancel(token, id, "Download exceeded time limit") }
         try { worker.execute {
             val output = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
             try {
@@ -103,8 +103,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
             } finally {
                 runCatching { output.close() }
                 runCatching { offer.response.close() }
-                offers.remove(id, offer)
-                drained(token)
+                if (retire(id, offer)) drained(token)
             }
         } } catch (rejected: java.util.concurrent.RejectedExecutionException) {
             runCatching { pipe[0].close() }
@@ -115,17 +114,30 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
     }
 
     private fun watch(token: String, id: String, offer: Offer) {
-        main.postDelayed({
-            if (offers[id] !== offer) return@postDelayed
+        schedule(id, offer, 60_000) {
             if (SystemClock.uptimeMillis() - offer.progressed >= 60_000) cancel(token, id, "Download stalled")
             else watch(token, id, offer)
-        }, 60_000)
+        }
+    }
+
+    private fun schedule(id: String, offer: Offer, delayMs: Long, action: () -> Unit) {
+        synchronized(offer) {
+            if (offers[id] === offer) {
+                main.postAtTime(Runnable { action() }, offer, SystemClock.uptimeMillis() + delayMs)
+            }
+        }
+    }
+
+    private fun retire(id: String, offer: Offer): Boolean = synchronized(offer) {
+        if (!offers.remove(id, offer)) return false
+        main.removeCallbacksAndMessages(offer)
+        true
     }
 
     fun cancel(token: String, id: String, reason: String = "Download cancelled", onlyUnclaimed: Boolean = false) {
         val offer = offers[id]?.takeIf { it.token == token } ?: return
         val shouldReport = synchronized(offer) {
-            if ((onlyUnclaimed && offer.claimed) || !offers.remove(id, offer)) return
+            if ((onlyUnclaimed && offer.claimed) || !retire(id, offer)) return
             offer.accepted == null
         }
         runCatching { offer.writer?.closeWithError(reason) }
