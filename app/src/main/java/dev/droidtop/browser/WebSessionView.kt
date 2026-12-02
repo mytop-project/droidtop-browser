@@ -44,6 +44,7 @@ internal class WebSessionView(
     private var view: EngineView? = null
     private var location: TextView? = null
     private var takenLine: TextView? = null
+    private var finishDownloads: Button? = null
     private var errorLine: TextView? = null
     private var currentUrl: String? = null
     private var navigationGeneration = 0L
@@ -59,7 +60,8 @@ internal class WebSessionView(
     private var acceptingDownloads = false
 
     private val mode: String get() = request?.optString("mode").orEmpty()
-    private val endsWithDone: Boolean get() = mode == "sign_in" || mode == "check"
+    private val endsWithDone: Boolean get() = mode == "sign_in" || mode == "check" || collectsMultipleDownloads
+    private val collectsMultipleDownloads: Boolean get() = mode == "open" && downloadLimit > 1
     private val downloadLimit: Int get() = request?.optInt("maxDownloads", 1)?.coerceIn(1, 16) ?: 1
     private val hasDownloadSlot: Boolean get() = captured.size + pendingDownloads < downloadLimit
 
@@ -177,15 +179,25 @@ internal class WebSessionView(
             setPadding(dp(16), 0, dp(16), dp(6))
             visibility = android.view.View.GONE
         }.also { root.addView(it) }
-        val max = downloadLimit
-        if (mode == "open" && max > 1) {
-            takenLine = TextView(context).apply {
-                text = "0 of $max taken"
-                setTextColor(Color.WHITE)
-                textSize = 13f
+        if (collectsMultipleDownloads) {
+            val downloadsBar = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), 0, dp(16), dp(6))
             }
-            root.addView(takenLine)
+            val counter = TextView(context).apply {
+                setTextColor(Color.WHITE)
+                textSize = 13f
+            }
+            takenLine = counter
+            downloadsBar.addView(counter, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val finish = button("Use downloads") {
+                if (pendingDownloads == 0 && captured.isNotEmpty()) finishWith(completed = true)
+            }
+            finishDownloads = finish
+            downloadsBar.addView(finish)
+            root.addView(downloadsBar)
+            refreshDownloadControls()
         }
 
         val engineView = engine.createView(context)
@@ -324,6 +336,7 @@ internal class WebSessionView(
             .put("mimeType", mimeType.orEmpty().filterNot { it.isISOControl() }.take(256))
             .put("size", size?.takeIf { it >= 0 } ?: -1L)
         pendingDownloads++
+        refreshDownloadControls()
         val offered = sink.offer(given, metadata, response) { id, accepted ->
             pendingDownloads--
             if (accepted && alive() && !answered) {
@@ -331,20 +344,33 @@ internal class WebSessionView(
                 updateDownloadCount()
             } else {
                 if (accepted) sink.discard(given, id)
-                if (alive() && !answered) downloadFailure("Droidtop could not accept this download", "download_refused")
+                if (alive() && !answered) {
+                    refreshDownloadControls()
+                    downloadFailure("Droidtop could not accept this download", "download_refused")
+                }
             }
         }
         if (!offered) {
             pendingDownloads--
             response.close()
+            refreshDownloadControls()
             downloadFailure("This download could not be offered to Droidtop", "download_refused")
         }
     }
 
     private fun updateDownloadCount() {
-        val limit = downloadLimit
-        if (captured.size >= limit) finishWith(completed = true)
-        else takenLine?.text = "${captured.size} of $limit taken"
+        refreshDownloadControls()
+        if (captured.size >= downloadLimit) finishWith(completed = true)
+    }
+
+    private fun refreshDownloadControls() {
+        takenLine?.text = when {
+            pendingDownloads > 0 -> "Preparing downloads…"
+            captured.isEmpty() -> "No files selected"
+            captured.size == 1 -> "1 file selected"
+            else -> "${captured.size} files selected"
+        }
+        finishDownloads?.isEnabled = !answered && pendingDownloads == 0 && captured.isNotEmpty()
     }
 
     private fun downloadFailure(message: String, code: String) {
@@ -357,6 +383,7 @@ internal class WebSessionView(
         if (answered) return
         if (!completed) return abort()
         answered = true
+        refreshDownloadControls()
         val asked = request
         if (asked == null) {
             closed()
@@ -371,6 +398,7 @@ internal class WebSessionView(
         SessionCookies.read(sessionContext, domains) { cookies ->
             if (cookies == null) {
                 answered = false
+                refreshDownloadControls()
                 showFailure("The session could not be read back", "session_read_failed", preserveSession = true) { finishWith(completed, handoff) }
                 return@read
             }
@@ -463,6 +491,8 @@ internal class WebSessionView(
 
     private fun releaseViewAndSession() {
         acceptingDownloads = false
+        takenLine = null
+        finishDownloads = null
         pendingPageReport = null
         navigationGeneration++
         val kept = session
