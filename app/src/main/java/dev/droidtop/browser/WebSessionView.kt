@@ -337,7 +337,11 @@ internal class WebSessionView(
             .put("size", size?.takeIf { it >= 0 } ?: -1L)
         pendingDownloads++
         refreshDownloadControls()
+        var awaitingOffer = true
         val offered = sink.offer(given, metadata, response) { id, accepted ->
+            // Cancellation can post a result before offer delivery itself fails.
+            if (!awaitingOffer) return@offer
+            awaitingOffer = false
             pendingDownloads--
             if (accepted && alive() && !answered) {
                 captured += JSONObject().put("streamOfferId", id)
@@ -350,7 +354,8 @@ internal class WebSessionView(
                 }
             }
         }
-        if (!offered) {
+        if (!offered && awaitingOffer) {
+            awaitingOffer = false
             pendingDownloads--
             response.close()
             refreshDownloadControls()
