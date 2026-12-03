@@ -45,6 +45,7 @@ internal class WebSessionView(
     private var location: TextView? = null
     private var takenLine: TextView? = null
     private var finishDownloads: Button? = null
+    private var reportExpiry: Button? = null
     private var errorLine: TextView? = null
     private var currentUrl: String? = null
     private var navigationGeneration = 0L
@@ -182,7 +183,8 @@ internal class WebSessionView(
             setPadding(dp(16), 0, dp(16), dp(6))
             visibility = android.view.View.GONE
         }.also { root.addView(it) }
-        if (collectsMultipleDownloads) {
+        val canReportExpiry = mode == "open" && asked.optBoolean("canReportExpiry")
+        if (collectsMultipleDownloads || canReportExpiry) {
             val downloadsBar = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -194,11 +196,18 @@ internal class WebSessionView(
             }
             takenLine = counter
             downloadsBar.addView(counter, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            val finish = button("Use downloads") {
-                if (pendingDownloads == 0 && captured.isNotEmpty()) finishWith(completed = true)
+            if (canReportExpiry) {
+                val expired = button("Link expired") { finishWith(completed = true, expired = true) }
+                reportExpiry = expired
+                downloadsBar.addView(expired)
             }
-            finishDownloads = finish
-            downloadsBar.addView(finish)
+            if (collectsMultipleDownloads) {
+                val finish = button("Use downloads") {
+                    if (pendingDownloads == 0 && captured.isNotEmpty()) finishWith(completed = true)
+                }
+                finishDownloads = finish
+                downloadsBar.addView(finish)
+            }
             root.addView(downloadsBar)
             refreshDownloadControls()
         }
@@ -389,6 +398,7 @@ internal class WebSessionView(
             else -> "${captured.size} files selected"
         }
         finishDownloads?.isEnabled = !answered && pendingDownloads == 0 && captured.isNotEmpty()
+        reportExpiry?.isEnabled = !answered && pendingDownloads == 0 && captured.isEmpty()
     }
 
     private fun downloadFailure(message: String, code: String) {
@@ -397,11 +407,11 @@ internal class WebSessionView(
     }
 
     /** Answers droidtop with what the page left, takes the session out of the private store and closes. */
-    private fun finishWith(completed: Boolean, handoff: PageReport? = null) {
-        if (answered) return
+    private fun finishWith(completed: Boolean, handoff: PageReport? = null, expired: Boolean = false) {
+        if (answered || (expired && (pendingDownloads > 0 || captured.isNotEmpty()))) return
         if (!completed) return abort()
         if (pendingDownloads > 0) {
-            finishAfterOffers = { finishWith(completed, handoff) }
+            finishAfterOffers = { finishWith(completed, handoff, expired) }
             return
         }
         answered = true
@@ -424,7 +434,7 @@ internal class WebSessionView(
             if (cookies == null) {
                 answered = false
                 refreshDownloadControls()
-                showFailure("The session could not be read back", "session_read_failed", preserveSession = true) { finishWith(completed, handoff) }
+                showFailure("The session could not be read back", "session_read_failed", preserveSession = true) { finishWith(completed, handoff, expired) }
                 return@read
             }
             val activeToken = token
@@ -441,6 +451,7 @@ internal class WebSessionView(
             val handoffUrl = handoff?.takeIf { it.generation == navigationGeneration }?.args?.optString("url")
             val args = JSONObject().put("token", token).put("completed", completed).put("cookies", cookies)
                 .put("downloads", JSONArray(captured)).put("handoffUrl", handoffUrl ?: JSONObject.NULL)
+            if (expired) args.put("expired", true)
             engine.settings.userAgentString?.let { args.put("userAgent", it) }
             finishSubmitted = true
             Thread {
