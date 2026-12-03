@@ -450,8 +450,12 @@ internal class WebSessionView(
                         SessionCookies.clear(sessionContext, domains)
                         if (generation == downloadGeneration && alive()) close()
                     } else {
-                        activeToken?.let { sink?.cancelOffers(it) }
+                        if (reply != null) activeToken?.let { sink?.cancelOffers(it) }
                         if (generation != downloadGeneration || !alive()) return@post
+                        if (reply == null) {
+                            showFailure("Droidtop did not confirm the handoff. Check Downloads before trying again.", "result_unconfirmed", retry = null)
+                            return@post
+                        }
                         answered = false
                         // finish consumes the one-use token even when validation fails. Repeating it cannot
                         // recover the request; make the terminal outcome explicit rather than offering a false retry.
@@ -498,7 +502,7 @@ internal class WebSessionView(
             setBackgroundColor(Color.rgb(0x12, 0x12, 0x14))
             addView(TextView(context).apply { text = message; setTextColor(Color.WHITE) })
             if (retry != null) addView(button("Retry") { retry() })
-            addView(button("Close") { abort() })
+            addView(button("Close") { cancel() })
         })
     }
 
