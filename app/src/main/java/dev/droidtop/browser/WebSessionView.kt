@@ -57,6 +57,7 @@ internal class WebSessionView(
     private val sessionContext = "droidtop-${java.util.UUID.randomUUID()}"
     private val captured = mutableListOf<JSONObject>()
     private var pendingDownloads = 0
+    private var downloadGeneration = 0L
     private var acceptingDownloads = false
 
     private val mode: String get() = request?.optString("mode").orEmpty()
@@ -338,10 +339,15 @@ internal class WebSessionView(
         pendingDownloads++
         refreshDownloadControls()
         var awaitingOffer = true
+        val generation = downloadGeneration
         val offered = sink.offer(given, metadata, response) { id, accepted ->
             // Cancellation can post a result before offer delivery itself fails.
             if (!awaitingOffer) return@offer
             awaitingOffer = false
+            if (generation != downloadGeneration) {
+                if (accepted) sink.discard(given, id)
+                return@offer
+            }
             pendingDownloads--
             if (accepted && alive() && !answered) {
                 captured += JSONObject().put("streamOfferId", id)
@@ -507,6 +513,10 @@ internal class WebSessionView(
 
     private fun releaseViewAndSession() {
         acceptingDownloads = false
+        downloadGeneration++
+        pendingDownloads = 0
+        if (!answered) token?.let { bodyDownloads?.cancelOffers(it) }
+        captured.clear()
         takenLine = null
         finishDownloads = null
         pendingPageReport = null
