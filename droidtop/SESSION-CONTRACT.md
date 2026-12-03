@@ -91,3 +91,22 @@ separately on devices that support them.
 
 The contract checker and cookie fixture cover source-level conformance and
 mocked isolation. The scenarios above need the actual Android apps.
+
+## Expired download links
+
+Droidtop advertises `canReportExpiry` on download requests from sources that
+declare expiry messages. In the separate Browser, **Link expired** sends an
+explicit `expired: true` result for an empty selection. The built-in WebView
+can recognize a declared expiry message on the original HTTPS host before any
+file has been captured. Closing either view does not report expiry. Page text
+stays in the engine that rendered it.
+
+For tracker #862, use a source with two mirrors within the same build and at
+least one different build with the same heading. Make the first mirror show
+the declared expiry message twice, then let the same-build alternate return
+two files. In the separate Browser, use **Link expired** on each stale page.
+In the built-in WebView, the declared message should end each stale visit.
+Verify one refresh, one same-build alternate and both files handed to Droidtop
+as a single download job. Repeat with a normal Close and verify that it opens
+no alternate. Select one file and confirm that the Browser prevents reporting
+expiry once the selection contains a file.
