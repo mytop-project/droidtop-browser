@@ -54,6 +54,7 @@ internal class WebSessionView(
     private var currentTitle: String? = null
     private var canGoBack = false
     private var answered = false
+    private var finishSubmitted = false
     private val sessionContext = "droidtop-${java.util.UUID.randomUUID()}"
     private val captured = mutableListOf<JSONObject>()
     private var pendingDownloads = 0
@@ -411,12 +412,15 @@ internal class WebSessionView(
             return
         }
         if (mode == "browse") {
+            finishSubmitted = true
             Thread { DroidtopLink.call("web.view", "finish", JSONObject().put("token", token).put("completed", completed)) }.start()
             close()
             return
         }
         val domains = cookieDomains(asked)
+        val generation = downloadGeneration
         SessionCookies.read(sessionContext, domains) { cookies ->
+            if (generation != downloadGeneration || !alive()) return@read
             if (cookies == null) {
                 answered = false
                 refreshDownloadControls()
@@ -438,13 +442,16 @@ internal class WebSessionView(
             val args = JSONObject().put("token", token).put("completed", completed).put("cookies", cookies)
                 .put("downloads", JSONArray(captured)).put("handoffUrl", handoffUrl ?: JSONObject.NULL)
             engine.settings.userAgentString?.let { args.put("userAgent", it) }
+            finishSubmitted = true
             Thread {
                 val reply = DroidtopLink.call("web.view", "finish", args)
                 main.post {
                     if (reply?.optBoolean("ok") == true && reply.optJSONObject("data")?.optBoolean("accepted") == true) {
                         SessionCookies.clear(sessionContext, domains)
-                        close()
-                    } else if (alive()) {
+                        if (generation == downloadGeneration && alive()) close()
+                    } else {
+                        activeToken?.let { sink?.cancelOffers(it) }
+                        if (generation != downloadGeneration || !alive()) return@post
                         answered = false
                         // finish consumes the one-use token even when validation fails. Repeating it cannot
                         // recover the request; make the terminal outcome explicit rather than offering a false retry.
@@ -467,11 +474,12 @@ internal class WebSessionView(
     fun cancel() {
         // The host destroys its page as soon as finish is accepted, before a DownloadJob may pull the body.
         // Detaching an answered page must preserve its accepted body leases; explicit transfer cancellation is separate.
-        if (answered) close() else abort()
+        if (finishSubmitted) close() else abort()
     }
 
     private fun abort() {
         answered = true
+        finishSubmitted = true
         token?.let { bodyDownloads?.cancelOffers(it) }
         if (request != null) Thread {
             DroidtopLink.call("web.view", "finish", JSONObject().put("token", token).put("completed", false))
@@ -496,8 +504,9 @@ internal class WebSessionView(
 
     fun destroy() {
         // Gone without an answer: droidtop is told nothing was done, and the session leaves the private store.
-        if (!answered && request != null) {
+        if (!finishSubmitted && request != null) {
             answered = true
+            finishSubmitted = true
             token?.let { bodyDownloads?.cancelOffers(it) }
             Thread { DroidtopLink.call("web.view", "finish", JSONObject().put("token", token).put("completed", false)) }.start()
             request?.let { SessionCookies.clear(sessionContext, cookieDomains(it)) }
@@ -526,7 +535,7 @@ internal class WebSessionView(
         downloadGeneration++
         pendingDownloads = 0
         finishAfterOffers = null
-        if (!answered) token?.let { bodyDownloads?.cancelOffers(it) }
+        if (!finishSubmitted) token?.let { bodyDownloads?.cancelOffers(it) }
         captured.clear()
         takenLine = null
         finishDownloads = null
