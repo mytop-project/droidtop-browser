@@ -57,6 +57,7 @@ internal class WebSessionView(
     private val sessionContext = "droidtop-${java.util.UUID.randomUUID()}"
     private val captured = mutableListOf<JSONObject>()
     private var pendingDownloads = 0
+    private var finishAfterOffers: (() -> Unit)? = null
     private var downloadGeneration = 0L
     private var acceptingDownloads = false
 
@@ -359,6 +360,11 @@ internal class WebSessionView(
                     downloadFailure("Droidtop could not accept this download", "download_refused")
                 }
             }
+            if (pendingDownloads == 0) {
+                val finish = finishAfterOffers
+                finishAfterOffers = null
+                finish?.invoke()
+            }
         }
         if (!offered && awaitingOffer) {
             awaitingOffer = false
@@ -393,6 +399,10 @@ internal class WebSessionView(
     private fun finishWith(completed: Boolean, handoff: PageReport? = null) {
         if (answered) return
         if (!completed) return abort()
+        if (pendingDownloads > 0) {
+            finishAfterOffers = { finishWith(completed, handoff) }
+            return
+        }
         answered = true
         refreshDownloadControls()
         val asked = request
@@ -515,6 +525,7 @@ internal class WebSessionView(
         acceptingDownloads = false
         downloadGeneration++
         pendingDownloads = 0
+        finishAfterOffers = null
         if (!answered) token?.let { bodyDownloads?.cancelOffers(it) }
         captured.clear()
         takenLine = null
