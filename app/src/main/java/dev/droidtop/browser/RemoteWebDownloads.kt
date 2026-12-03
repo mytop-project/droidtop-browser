@@ -148,8 +148,9 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
             } finally {
                 runCatching { output.close() }
                 runCatching { offer.response.close() }
-                removeOffer(id, offer)
-                drained(token)
+                // Cancellation also drains. Only the path that removed the
+                // offer may notify the token's cleanup callbacks.
+                if (removeOffer(id, offer)) drained(token)
             }
         } } catch (rejected: java.util.concurrent.RejectedExecutionException) {
             cancel(token, id, "Download worker unavailable")
