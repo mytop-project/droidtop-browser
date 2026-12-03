@@ -404,8 +404,9 @@ internal class WebSessionView(
             }
             val activeToken = token
             val sink = bodyDownloads
-            if (activeToken != null && captured.any { sink?.pending(activeToken, it.optString("streamOfferId")) != true }) {
-                captured.forEach { sink?.discard(activeToken, it.optString("streamOfferId")) }
+            val streamOffers = captured.mapNotNull { it.optString("streamOfferId").takeIf(String::isNotEmpty) }
+            if (activeToken != null && streamOffers.any { sink?.pending(activeToken, it) != true }) {
+                streamOffers.forEach { sink?.discard(activeToken, it) }
                 captured.clear()
                 answered = false
                 refreshDownloadControls()
