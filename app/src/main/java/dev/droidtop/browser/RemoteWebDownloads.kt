@@ -63,12 +63,14 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
 
     fun acknowledge(token: String, id: String, accepted: Boolean) {
         val offer = offers[id]?.takeIf { it.token == token } ?: return
-        synchronized(offer) {
-            if (offers[id] !== offer || !offer.accepted.compareAndSet(null, accepted)) return
-            if (!accepted) removeOffer(id, offer)
-            main.post { offer.result(id, accepted) }
+        val acknowledged = synchronized(offer) {
+            val current = accepted && !offer.claimed.get() && SystemClock.elapsedRealtime() < offer.expiresAt
+            if (offers[id] !== offer || !offer.accepted.compareAndSet(null, current)) return
+            if (!current) removeOffer(id, offer)
+            main.post { offer.result(id, current) }
+            current
         }
-        if (!accepted) {
+        if (!acknowledged) {
             runCatching { offer.response.close() }
             drained(token)
         }
