@@ -23,6 +23,11 @@ from pathlib import Path
 ENVELOPE = {"ok", "data", "error", "code", "message", "id", "result", "api", "version", "op", "args"}
 
 
+def aidl_method_order(source: str) -> list[str]:
+    declarations = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.DOTALL)
+    return re.findall(r"\b(\w+)\s*\([^)]*\)\s*;", declarations)
+
+
 def main() -> int:
     contract = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     root = Path(sys.argv[2])
@@ -44,9 +49,8 @@ def main() -> int:
             problems.append(f"missing embedded view {suffix} AIDL")
             continue
         aidl = path.read_text(encoding="utf-8")
-        for method in methods:
-            if not re.search(rf"\b{method}\s*\(", aidl):
-                problems.append(f"missing embedded view {suffix}.{method}")
+        if aidl_method_order(aidl) != methods:
+            problems.append(f"embedded view {suffix} AIDL transaction order differs from its contract")
 
     # Body transfer is independently usable below the embedded-view API floor. Building with a recent SDK alone
     # cannot detect an accidental API30 class reference in this API26 path, so keep an explicit source boundary.
@@ -56,9 +60,8 @@ def main() -> int:
         aidl = path.read_text(encoding="utf-8")
         if "SurfacePackage" in aidl or "IWebViewSurface" in aidl:
             problems.append(f"body-only {suffix} depends on an API30 surface type")
-        for method in methods:
-            if not re.search(rf"\b{method}\s*\(", aidl):
-                problems.append(f"missing body-only {suffix}.{method}")
+        if aidl_method_order(aidl) != methods:
+            problems.append(f"body-only {suffix} AIDL transaction order differs from its contract")
     for name in ("WebDownloadEndpoint.kt", "RemoteWebDownloads.kt"):
         body_source = (root / "app/src/main/java/dev/droidtop/browser" / name).read_text(encoding="utf-8")
         if "android.view.Surface" in body_source or "IWebViewSurface" in body_source:
