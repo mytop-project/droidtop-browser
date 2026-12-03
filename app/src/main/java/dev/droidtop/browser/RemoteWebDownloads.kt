@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicReference
 import mozilla.components.concept.fetch.Response
 import org.json.JSONObject
 
+internal const val DOWNLOAD_RESERVATION_CAPABILITY = "web.download.reserve.v1"
+
 internal interface WebDownloadSink {
     fun available(): Boolean = true
     fun offer(token: String, metadata: JSONObject, response: Response, result: (String, Boolean) -> Unit): Boolean

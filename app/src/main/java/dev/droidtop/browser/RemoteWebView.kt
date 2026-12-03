@@ -46,8 +46,13 @@ internal class RemoteWebView(
 
     fun connect() {
         host.asBinder().linkToDeath(death, 0)
-        if (bodyEnabled) host.connectedCapabilities(this, arrayOf("web.download.body.v1", "web.browse.isolated.v1"))
-        else host.connected(this)
+        if (bodyEnabled) {
+            host.connectedCapabilities(this, arrayOf(
+                "web.download.body.v1", "web.browse.isolated.v1", DOWNLOAD_RESERVATION_CAPABILITY,
+            ))
+        } else {
+            host.connected(this)
+        }
     }
 
     private fun caller(): Boolean = DroidtopLink.isDroidtop(context, Binder.getCallingUid()) &&
@@ -174,6 +179,9 @@ internal class RemoteWebView(
 
     override fun download(token: String?, offerId: String?): ParcelFileDescriptor? =
         if (caller() && token != null && offerId != null) downloads.open(token, offerId) else null
+
+    override fun reserveDownload(token: String?, offerId: String?): Long =
+        if (bodyEnabled && caller() && token != null && offerId != null) downloads.reserve(token, offerId) else 0L
 
     override fun cancelDownload(token: String?, offerId: String?) {
         if (caller() && token != null && offerId != null) downloads.cancel(token, offerId)

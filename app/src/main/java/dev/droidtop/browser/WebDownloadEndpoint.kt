@@ -33,7 +33,7 @@ internal class WebDownloadEndpoint(
         host.asBinder().linkToDeath(death, 0)
         val previous = current.put(pluginId, this)
         try {
-            host.connected(this, arrayOf(RELAY))
+            host.connected(this, arrayOf(RELAY, DOWNLOAD_RESERVATION_CAPABILITY))
             if (disconnected.get()) throw RemoteException("Browser download relay disconnected during registration")
         } catch (failure: Exception) {
             current.compute(pluginId) { _, endpoint ->
@@ -48,6 +48,9 @@ internal class WebDownloadEndpoint(
 
     override fun download(token: String?, offerId: String?): ParcelFileDescriptor? =
         if (caller() && token != null && offerId != null) downloads.open(token, offerId) else null
+
+    override fun reserveDownload(token: String?, offerId: String?): Long =
+        if (caller() && token != null && offerId != null) downloads.reserve(token, offerId) else 0L
 
     override fun cancelDownload(token: String?, offerId: String?) {
         if (caller() && token != null && offerId != null) downloads.cancel(token, offerId)

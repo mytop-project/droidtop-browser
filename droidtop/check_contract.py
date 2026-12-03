@@ -99,8 +99,10 @@ def main() -> int:
             problems.append(f"never sends the argument {key!r}")
 
     read = set(re.findall(r'\.(?:opt|get)(?:String|Int|Long|Boolean|JSONObject|JSONArray|Double)?\(\s*"([^"]+)"', kotlin))
+    # Browser reads back its own opaque offer ID to check a selection before finish.
+    local_offer_fields = {"streamOfferId"} & set(surface_contract["bodyFields"])
     for key in sorted(read):
-        if key not in replies and key not in ENVELOPE and key not in download:
+        if key not in replies and key not in ENVELOPE and key not in download and key not in local_offer_fields:
             problems.append(f"reads {key!r}, which droidtop never sends")
 
     for p in problems:
