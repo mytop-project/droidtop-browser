@@ -38,7 +38,8 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
     private class Offer(val token: String, val response: Response, val result: (String, Boolean) -> Unit) {
         val accepted = AtomicReference<Boolean?>()
         val claimed = AtomicBoolean()
-        val expiresAt = SystemClock.elapsedRealtime() + OFFER_LIFETIME_MS
+        val originalDeadline = SystemClock.elapsedRealtime() + MAX_RESERVATION_MS
+        @Volatile var expiresAt = originalDeadline - MAX_RESERVATION_MS + OFFER_LIFETIME_MS
         @Volatile var writer: ParcelFileDescriptor? = null
         @Volatile var progressed = SystemClock.uptimeMillis()
     }
@@ -49,10 +50,7 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         val id = UUID.randomUUID().toString()
         val offer = Offer(token, response, result)
         offers[id] = offer
-        postOfferTimeout(id, offer, OFFER_LIFETIME_MS) {
-            // The opener and expiry timer compete for the same one-use claim.
-            if (offer.claimed.compareAndSet(false, true)) cancel(token, id, "Download offer expired")
-        }
+        postOfferTimeout(id, offer, OFFER_LIFETIME_MS) { expireUnclaimed(id, offer) }
         return runCatching { emit(token, id, metadata.toString()); true }.getOrElse {
             removeOffer(id, offer)
             runCatching { response.close() }
@@ -76,10 +74,39 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         }
     }
 
+    fun reserve(token: String, id: String): Long {
+        val offer = offers[id]?.takeIf { it.token == token } ?: return 0
+        synchronized(offer) {
+            val now = SystemClock.elapsedRealtime()
+            if (closed.get() || offers[id] !== offer || offer.accepted.get() != true ||
+                offer.claimed.get() || now >= offer.expiresAt
+            ) return 0
+            offer.expiresAt = maxOf(offer.expiresAt, minOf(now + RESERVATION_MS, offer.originalDeadline))
+            return offer.expiresAt - now
+        }
+    }
+
+    private fun expireUnclaimed(id: String, offer: Offer) {
+        val remaining = synchronized(offer) {
+            if (offers[id] !== offer || offer.claimed.get()) return
+            (offer.expiresAt - SystemClock.elapsedRealtime()).also {
+                if (it <= 0 && !offer.claimed.compareAndSet(false, true)) return
+            }
+        }
+        if (remaining <= 0) {
+            cancel(offer.token, id, "Download offer expired")
+        } else {
+            postOfferTimeout(id, offer, remaining) { expireUnclaimed(id, offer) }
+        }
+    }
+
     fun open(token: String, id: String): ParcelFileDescriptor? {
         val offer = offers[id]?.takeIf { it.token == token && it.accepted.get() == true } ?: return null
-        if (closed.get() || !offer.claimed.compareAndSet(false, true)) return null
-        if (SystemClock.elapsedRealtime() >= offer.expiresAt) {
+        val expired = synchronized(offer) {
+            if (closed.get() || offers[id] !== offer || !offer.claimed.compareAndSet(false, true)) return null
+            SystemClock.elapsedRealtime() >= offer.expiresAt
+        }
+        if (expired) {
             cancel(token, id, "Download offer expired")
             return null
         }
@@ -201,6 +228,8 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
 
     companion object {
         private const val OFFER_LIFETIME_MS = 60_000L
+        private const val RESERVATION_MS = 10 * 60_000L
+        private const val MAX_RESERVATION_MS = 60 * 60_000L
         private const val STALL_TIMEOUT_MS = 60_000L
         const val MAX_BYTES = 64L * 1024 * 1024 * 1024
     }
