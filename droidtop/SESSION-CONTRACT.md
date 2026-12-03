@@ -57,3 +57,34 @@ The host establishes the verified plugin endpoint before launching an OPEN activ
 The broker/vault currently transports only Cookie header strings, which have lost Domain, Path, HttpOnly, SameSite and expiry metadata. Importing those as domain cookies or JavaScript-readable cookies would broaden the original authority. Unknown imported cookies therefore use exact-host, HttpOnly, Secure, SameSite=Lax, session-only defaults at the root path. Root-path storage is the existing header contract's limit, not a claim the original path is known. Site-created cookies inside the scoped Gecko context retain their original attributes, but exporting a header and reimporting later still loses that fidelity. JavaScript-readable CSRF cookies may consequently require fresh sign-in; this compatibility question needs site checks and must not be guessed by cookie name.
 
 Full fidelity needs optional structured cookie records across `web.view.take_request`/`finish`, WebSessions.Stored and the encrypted vault: name/value, exact host versus Domain scope, path, Secure, HttpOnly, SameSite, expiry/session state, plus an explicit policy for partitioned cookies. The host must validate every record against approved sites, prohibit widening authority, bound counts/size, keep session-context identifiers internal, and preserve a conservative legacy fallback. That cross-broker/vault format is a remaining gap, not implemented by fabricating attributes from raw headers.
+
+## Reservation and cancellation acceptance
+
+Record the installed Droidtop, Browser, mytop-plugins and mytop-net revisions.
+Use a controlled HTTPS source with known file hashes and both direct and
+non-replayable responses. Run the activity relay and embedded surface
+separately on devices that support them.
+
+1. Select two files in one OPEN request and delay the second offer's
+   acknowledgement. Use downloads should stay disabled until both settle.
+   Complete the selection, then verify one Droidtop job, both file hashes
+   and no unexpected replay requests in the source's request log.
+2. Cancel an OPEN page while an offer is pending, then retry with a fresh
+   page. The old offer should not affect the new selection count or remain
+   in Downloads. Repeat while the final cookie read is pending.
+3. Hold a submitted job until the original one-minute offer lifetime has
+   passed, then release it. With reservation support negotiated, a
+   confirmed lease should keep the response available. Repeat with four
+   concurrent transfers and verify that the fifth waits or reports expiry
+   without consuming a response before a slot opens.
+4. Restart Droidtop during a mixed multipart job. If a Browser response was
+   not fully downloaded, the job should explain that the page must be
+   reopened before restarting other files. If all Browser parts are
+   complete, remaining HTTP parts should be able to resume.
+5. Disconnect the broker after it accepts a finish call but before Browser
+   receives the reply. Browser should direct the user to Downloads.
+   The accepted job should either complete from its original response or
+   report the transfer failure without replaying the provenance URL.
+
+The contract checker and cookie fixture cover source-level conformance and
+mocked isolation. The scenarios above need the actual Android apps.
