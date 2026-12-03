@@ -76,7 +76,10 @@ separately on devices that support them.
    passed, then release it. With reservation support negotiated, a
    confirmed lease should keep the response available. Repeat with four
    concurrent transfers and verify that the fifth waits or reports expiry
-   without consuming a response before a slot opens.
+   without consuming a response before a slot opens. While all four slots
+   are occupied, cancel the fifth job in Downloads. Verify its Browser
+   offer is released without a body request, then submit a fresh download
+   and verify it starts when a slot opens.
 4. Restart Droidtop during a mixed multipart job. If a Browser response was
    not fully downloaded, the job should explain that the page must be
    reopened before restarting other files. If all Browser parts are
