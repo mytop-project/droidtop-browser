@@ -54,9 +54,10 @@ internal class RemoteWebDownloads(private val emit: (String, String, String) -> 
         offers[id] = offer
         postOfferTimeout(id, offer, OFFER_LIFETIME_MS) { expireUnclaimed(id, offer) }
         return runCatching { emit(token, id, metadata.toString()); true }.getOrElse {
-            removeOffer(id, offer)
-            runCatching { response.close() }
-            drained(token)
+            if (removeOffer(id, offer)) {
+                runCatching { response.close() }
+                drained(token)
+            }
             false
         }
     }
