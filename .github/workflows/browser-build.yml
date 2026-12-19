@@ -32,8 +32,15 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: mytop-project/mytop-plugins
-          ref: e1c1ea8471766a0d4c19b231769bca5fbd578a62
+          ref: 07aa739fcefdab02f70e017811e0336cfffc65ab
           path: shared-plugins
+
+      - name: Pinned shared network policy and bounded transfer
+        uses: actions/checkout@v5
+        with:
+          repository: mytop-project/mytop-net
+          ref: 191347cdff52947b7c029ac5f6745b85034e62c4
+          path: shared-net
 
       # The adapter against droidtop's web.view contract (docs/contracts/web-view.json at the droidtop commit in
       # mytop-project/droidtop.pin), before the long build: droidtop checks its own side against the same file.
@@ -46,6 +53,13 @@ jobs:
 
       - name: Scoped cookie boundary unit tests
         run: node recipe/droidtop/test-session-cookies.cjs
+
+      - name: Restricted runtime bootstrap source tests
+        run: |
+          node recipe/droidtop/test-hidden-bootstrap.cjs
+          node recipe/droidtop/test-hidden-channel-guard.cjs
+          node recipe/droidtop/test-hidden-extractor.cjs
+          node recipe/droidtop/test-hidden-background.cjs
 
       - name: Pinned upstream commit
         id: pin
@@ -65,6 +79,8 @@ jobs:
           rsync -a --exclude .git recipe/ src/
           mkdir -p src/droidtop/vendor/mytop-plugins
           rsync -a --exclude .git shared-plugins/ src/droidtop/vendor/mytop-plugins/
+          mkdir -p src/droidtop/vendor/mytop-net
+          rsync -a --exclude .git shared-net/ src/droidtop/vendor/mytop-net/
           cd src && bash droidtop/apply.sh
 
       - name: Java
@@ -72,6 +88,12 @@ jobs:
         with:
           java-version: 17
           distribution: temurin
+
+      - name: Reject-only startup proxy test
+        run: |
+          mkdir -p "$RUNNER_TEMP/reject-proxy-test"
+          javac --release 17 -d "$RUNNER_TEMP/reject-proxy-test" recipe/app/src/main/java/dev/droidtop/browser/RejectingProxy.java recipe/droidtop/RejectingProxyTest.java
+          java -cp "$RUNNER_TEMP/reject-proxy-test" dev.droidtop.browser.RejectingProxyTest
 
       - name: Android SDK and the NDK Gradle skips
         working-directory: src

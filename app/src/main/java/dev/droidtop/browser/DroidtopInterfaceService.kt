@@ -42,7 +42,14 @@ class DroidtopInterfaceService : Service() {
     private class Runtime(private val context: Context) : IPluginRuntime.Stub() {
         private val remotes = CopyOnWriteArrayList<RemoteWebView>()
         private val bodyEndpoints = CopyOnWriteArrayList<WebDownloadEndpoint>()
+        private val hiddenEndpoints = CopyOnWriteArrayList<HiddenEngineConnection>()
+        private var hiddenReady = false
         fun dispose() {
+            val hidden = synchronized(hiddenEndpoints) {
+                hiddenReady = false
+                hiddenEndpoints.toList().also { hiddenEndpoints.clear() }
+            }
+            hidden.forEach { it.close() }
             remotes.toList().forEach { it.disconnect() }
             remotes.clear()
             bodyEndpoints.toList().forEach { it.disconnect() }
@@ -66,6 +73,7 @@ class DroidtopInterfaceService : Service() {
             files?.forEach { runCatching { it.close() } }
             if (!caller() || pluginId == null || broker == null) return false
             DroidtopLink.connected(pluginId, broker)
+            synchronized(hiddenEndpoints) { hiddenReady = true }
             return true
         }
 
@@ -100,6 +108,19 @@ class DroidtopInterfaceService : Service() {
         override fun cancelJob(pluginId: String?, jobId: String?) {}
         override fun attachRelay(pluginId: String?, name: String?, relay: IBinder?) {
             if (!caller() || pluginId == null || !DroidtopLink.hasPlugin(pluginId) || relay == null) return
+            if (name == HiddenEngineConnection.RELAY) {
+                // Joint source/CI review must explicitly enable the new networking capability.
+                if (!HIDDEN_DOCUMENT_ENABLED || Build.VERSION.SDK_INT < 30) return
+                val endpoint = synchronized(hiddenEndpoints) {
+                    if (!hiddenReady || !DroidtopLink.hasPlugin(pluginId)) return@synchronized null
+                    hiddenEndpoints.firstOrNull { it.pluginId == pluginId } ?: run {
+                        if (hiddenEndpoints.size >= 16) return@run null
+                        HiddenEngineConnection(context, pluginId, disposed = { hiddenEndpoints.remove(it) }).also { hiddenEndpoints += it }
+                    }
+                }
+                endpoint?.attach(relay)
+                return
+            }
             if (name == WebDownloadEndpoint.RELAY) {
                 if (bodyEndpoints.size >= 16) return
                 WebDownloadEndpoint(context, pluginId, IWebDownloadHost.Stub.asInterface(relay),
@@ -122,6 +143,7 @@ class DroidtopInterfaceService : Service() {
 
     companion object {
         const val ACTION = "dev.droidtop.plugin.APP_INTERFACE"
+        private const val HIDDEN_DOCUMENT_ENABLED = false
         internal const val TAG = "DroidtopBrowser"
 
         private fun error(code: String, message: String): String =
